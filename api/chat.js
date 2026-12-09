@@ -1,7 +1,7 @@
 const { redis, clientIp } = require('./_auth');
 
 const DAILY_LIMIT = 10;
-const MODEL = 'claude-sonnet-4-5';
+const MODEL = 'claude-sonnet-5-5';
 const MAX_TOKENS = 1000;
 const MAX_SYSTEM_CHARS = 5000;
 const MAX_MESSAGE_CHARS = 6000;
@@ -16,6 +16,10 @@ function buildDemoRequest(body) {
   return {
     model: MODEL,
     max_tokens: MAX_TOKENS,
+    // No extended thinking, like the previous model; keeps the streamed demo fast
+    thinking: { type: 'between_tools' },
+    output_config: { effort: 'high' },
+    fallbacks: 'default',
     system,
     messages: [{ role: 'user', content: msg.content }],
     stream: true,
@@ -47,7 +51,8 @@ module.exports = async function handler(req, res) {
       headers: {
         'Content-Type': 'application/json',
         'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01'
+        'anthropic-version': '2023-06-01',
+        'anthropic-beta': 'server-side-fallback-2026-07-01',
       },
       body: JSON.stringify(payload)
     });

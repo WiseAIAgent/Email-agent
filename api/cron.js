@@ -257,11 +257,16 @@ async function generateReply(email, client, knowledge, urlContent) {
     headers: {
       'Content-Type': 'application/json',
       'x-api-key': process.env.ANTHROPIC_API_KEY,
-      'anthropic-version': '2023-06-01'
+      'anthropic-version': '2023-06-01',
+      'anthropic-beta': 'server-side-fallback-2026-07-01',
     },
     body: JSON.stringify({
-      model: 'claude-sonnet-4-5',
+      model: 'claude-sonnet-5-5',
       max_tokens: 1000,
+      // No extended thinking, like the previous model; the whole budget goes to the reply
+      thinking: { type: 'between_tools' },
+      output_config: { effort: 'high' },
+      fallbacks: 'default',
       system: buildSystemPrompt(client, kb.urls, urlContent),
       messages: [{ role: 'user', content: userContent }]
     })
