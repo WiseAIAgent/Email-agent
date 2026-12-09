@@ -295,6 +295,10 @@ module.exports = async function handler(req, res) {
     for (const clientId of clientIds) {
       const client = await redis.get(`client:${clientId}`);
       if (!client || !client.active) continue;
+      if (!client.imapHost || !client.emailPassword) {
+        results.push({ clientId, name: client.companyName, message: 'Schránka zatím není připojená' });
+        continue;
+      }
 
       const countKey = `daily_count:${clientId}:${today}`;
       const count = (await redis.get(countKey)) || 0;
