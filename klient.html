@@ -659,15 +659,37 @@ function showApp() {
 async function fetchClientData() {
   try {
     const res = await fetch('/api/clients', { headers: await getToken() });
-    if (!res.ok) return null;
-    return await res.json();
-  } catch { return null; }
+    return { status: res.status, data: res.ok ? await res.json() : null };
+  } catch { return { status: 0, data: null }; }
+}
+
+function showAccountMessage(title, html) {
+  document.getElementById('clerk-signin').style.display = 'none';
+  const wrap = document.getElementById('loading-wrap');
+  wrap.innerHTML = `
+    <div style="max-width:420px;padding:32px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:12px">
+      <div style="font-size:17px;font-weight:600;color:var(--text)">${esc(title)}</div>
+      <div style="line-height:1.6">${html}</div>
+      <button class="btn btn-secondary" onclick="logout()">Odhlásit se</button>
+    </div>`;
+  wrap.style.display = 'flex';
 }
 
 async function checkOnboarding() {
   document.getElementById('loading-wrap').style.display = 'flex';
-  const data = await fetchClientData();
+  const { status, data } = await fetchClientData();
   document.getElementById('loading-wrap').style.display = 'none';
+  const contact = '<a href="mailto:info@wiseagent.cz" style="color:var(--accent-text)">info@wiseagent.cz</a>';
+  if (status === 403) {
+    const email = clerk.user?.primaryEmailAddress?.emailAddress || '';
+    showAccountMessage('Účet zatím není aktivní',
+      `Email <strong>${esc(email)}</strong> nemáme mezi klienty Wise Agenta. Pokud jste službu objednali, přihlaste se emailem, který jste nám uvedli, nebo nám napište na ${contact}.`);
+    return;
+  }
+  if (!data) {
+    showAccountMessage('Účet se nepodařilo načíst', `Obnovte prosím stránku. Pokud problém trvá, napište nám na ${contact}.`);
+    return;
+  }
   if (data) {
     Object.assign(clientSettings, {
       tone: data.tone || clientSettings.tone,

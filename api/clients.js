@@ -102,7 +102,10 @@ async function handleAdminCreate(req, res) {
   const id = `client_${Date.now()}`;
   const { id: _ignored, clientPassword, emailPassword, ...data } = req.body || {};
   const client = { ...data, id, createdAt: new Date().toISOString(), active: data.active !== false };
-  if (emailPassword && emailPassword !== MASK) client.emailPassword = encryptSecret(emailPassword);
+  if (emailPassword && emailPassword !== MASK) {
+    client.emailPassword = encryptSecret(emailPassword);
+    client.mailboxConnectedAt = new Date().toISOString();
+  }
   await redis.set(`client:${id}`, client);
   const ids = (await redis.get('client_index')) || [];
   ids.unshift(id);
@@ -116,7 +119,10 @@ async function handleAdminUpdate(req, res) {
   if (!existing) return res.status(404).json({ error: 'Klient nenalezen' });
   const updated = { ...existing, ...updates, id };
   delete updated.clientPassword;
-  if (emailPassword && emailPassword !== MASK) updated.emailPassword = encryptSecret(emailPassword);
+  if (emailPassword && emailPassword !== MASK) {
+    updated.emailPassword = encryptSecret(emailPassword);
+    updated.mailboxConnectedAt = new Date().toISOString();
+  }
   await redis.set(`client:${id}`, updated);
   return res.status(200).json({ success: true });
 }
@@ -139,6 +145,9 @@ async function handleClientUpdate(req, res, auth) {
 
   const updated = { ...existing, ...updates };
   delete updated.clientPassword;
+  if (updates.emailPassword || (updates.imapHost && updates.imapHost !== existing.imapHost)) {
+    updated.mailboxConnectedAt = new Date().toISOString();
+  }
   await redis.set(`client:${auth.clientId}`, updated);
   return res.status(200).json({ success: true });
 }

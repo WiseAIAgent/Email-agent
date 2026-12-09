@@ -6,8 +6,8 @@ const { redis, decryptSecret, encryptSecret, isEncrypted } = require('./_auth');
 const BATCH_SIZE = 10;
 
 // Returns new emails after state.lastUid, oldest first, plus the mailbox UID info.
-// Without a known state, 'unread' mode takes all unseen emails and 'all' mode takes none (baseline).
-function fetchEmailsForClient(client, state) {
+// Without a known state (new client), only emails received since sinceTs are taken, so old mail is never answered.
+function fetchEmailsForClient(client, state, sinceTs) {
   return new Promise((resolve, reject) => {
     const imap = new Imap({
       user: client.email,
@@ -24,6 +24,8 @@ function fetchEmailsForClient(client, state) {
     const emails = [];
     const parserPromises = []; // track async parsers so we wait for all before resolving
     let mailbox = null;
+    let fetched = 0;
+    let skippedUid = 0; // highest UID dropped as received before sinceTs
 
     imap.once('ready', () => {
       // Read-only, so the agent never changes flags such as "read" in the client's mailbox
@@ -32,10 +34,10 @@ function fetchEmailsForClient(client, state) {
         mailbox = { uidValidity: box.uidvalidity, uidNext: box.uidnext };
         const known = !!state && state.uidValidity === box.uidvalidity;
         const onlyUnread = client.processMode !== 'all';
-        if (!known && !onlyUnread) { imap.end(); return; }
 
         const criteria = [onlyUnread ? 'UNSEEN' : 'ALL'];
         if (known) criteria.push(['UID', `${state.lastUid + 1}:*`]);
+        else criteria.push(['SINCE', new Date(sinceTs)]);
         imap.search(criteria, (err, results) => {
           if (err) return reject(err);
           // "n:*" also matches the newest message when n is past the end, so filter again
@@ -43,17 +45,22 @@ function fetchEmailsForClient(client, state) {
             .filter(uid => !known || uid > state.lastUid)
             .sort((a, b) => a - b)
             .slice(0, BATCH_SIZE);
+          fetched = uids.length;
           if (uids.length === 0) { imap.end(); return; }
 
           const fetch = imap.fetch(uids, { bodies: '', markSeen: false });
 
           fetch.on('message', (msg) => {
             let uid;
-            msg.on('attributes', (attrs) => { uid = attrs.uid; });
+            let received;
+            msg.on('attributes', (attrs) => { uid = attrs.uid; received = attrs.date; });
             msg.on('body', (stream) => {
               const p = new Promise((done) => {
                 simpleParser(stream, (err, parsed) => {
-                  if (!err) emails.push({
+                  // IMAP SINCE has day precision, so drop emails received earlier that day
+                  const tooOld = !known && received && received.getTime() < sinceTs;
+                  if (tooOld) skippedUid = Math.max(skippedUid, uid);
+                  if (!err && !tooOld) emails.push({
                     uid: String(uid),
                     from: parsed.from?.text || '',
                     subject: parsed.subject || '(bez předmětu)',
@@ -76,7 +83,7 @@ function fetchEmailsForClient(client, state) {
     // Wait for all simpleParser callbacks before resolving — fixes race condition
     // where imap.end() fired before async parsers completed
     imap.once('end', () => Promise.all(parserPromises)
-      .then(() => resolve({ emails: emails.sort((a, b) => Number(a.uid) - Number(b.uid)), mailbox }))
+      .then(() => resolve({ emails: emails.sort((a, b) => Number(a.uid) - Number(b.uid)), mailbox, fetched, skippedUid }))
       .catch(reject));
     imap.once('error', reject);
     imap.connect();
@@ -304,11 +311,12 @@ module.exports = async function handler(req, res) {
         const saved = await redis.get(stateKey);
         const state = saved?.mailbox === mailboxId ? saved : null;
 
-        const { emails, mailbox } = await fetchEmailsForClient(client, state);
+        const sinceTs = Date.parse(client.mailboxConnectedAt) || Date.now() - 24 * 60 * 60 * 1000;
+        const { emails, mailbox, fetched, skippedUid } = await fetchEmailsForClient(client, state, sinceTs);
         const known = !!state && state.uidValidity === mailbox.uidValidity;
-        let lastUid = known ? state.lastUid : (emails.length > 0 ? 0 : mailbox.uidNext - 1);
+        let lastUid = known ? state.lastUid : (fetched > 0 ? skippedUid : mailbox.uidNext - 1);
         const saveState = () => redis.set(stateKey, { mailbox: mailboxId, uidValidity: mailbox.uidValidity, lastUid });
-        if (!known && emails.length === 0) await saveState();
+        if (!known && (fetched === 0 || skippedUid > 0)) await saveState();
 
         const knowledge = (await redis.get(`knowledge:${clientId}`)) || { urls: [], screenshots: [] };
         const urlContent = emails.length > 0 ? await getKnowledgeUrlContent(clientId, knowledge.urls).catch(() => '') : '';
@@ -380,7 +388,7 @@ module.exports = async function handler(req, res) {
         }
 
         // Nothing newer is waiting, so skip ahead past emails this mode ignores (e.g. already read ones)
-        if (completed && emails.length < BATCH_SIZE && mailbox.uidNext - 1 > lastUid) {
+        if (completed && fetched < BATCH_SIZE && mailbox.uidNext - 1 > lastUid) {
           lastUid = mailbox.uidNext - 1;
           await saveState();
         }
