@@ -62,6 +62,7 @@ function fetchEmailsForClient(client, state, sinceTs) {
                   if (tooOld) skippedUid = Math.max(skippedUid, uid);
                   if (!err && !tooOld) emails.push({
                     uid: String(uid),
+                    isNotification: isOwnNotification(parsed, client),
                     from: parsed.from?.text || '',
                     subject: parsed.subject || '(bez předmětu)',
                     text: (parsed.text || '').slice(0, 3000),
@@ -137,15 +138,26 @@ function pluralNavrhu(n) {
   return `${n} návrhů`;
 }
 
+const NOTIFICATION_SUBJECTS = [
+  'Máte nové návrhy odpovědí — Wise Agent',
+  'Wise Agent: Zkontrolujte návrhy od vašeho AI asistenta',
+  'Nové návrhy odpovědí čekají na schválení',
+  'Váš AI asistent připravil návrhy odpovědí',
+  'Denní přehled — návrhy odpovědí od Wise Agenta',
+];
+const NOTIFICATION_HEADER = 'x-wise-agent-notification';
+
+// The notification is sent to the client's own inbox, so the next run must not answer it.
+// Older notifications have no header and are recognised by sender and subject.
+function isOwnNotification(parsed, client) {
+  if (parsed.headers?.has(NOTIFICATION_HEADER)) return true;
+  const fromAddress = (parsed.from?.value?.[0]?.address || '').toLowerCase();
+  return fromAddress === String(client.email || '').toLowerCase()
+    && NOTIFICATION_SUBJECTS.includes((parsed.subject || '').trim());
+}
+
 async function sendNotification(client, processed) {
-  const subjects = [
-    'Máte nové návrhy odpovědí — Wise Agent',
-    'Wise Agent: Zkontrolujte návrhy od vašeho AI asistenta',
-    'Nové návrhy odpovědí čekají na schválení',
-    'Váš AI asistent připravil návrhy odpovědí',
-    'Denní přehled — návrhy odpovědí od Wise Agenta',
-  ];
-  const subject = subjects[Math.floor(Math.random() * subjects.length)];
+  const subject = NOTIFICATION_SUBJECTS[Math.floor(Math.random() * NOTIFICATION_SUBJECTS.length)];
   const greeting = client.contactName ? `Dobrý den, ${client.contactName},` : 'Dobrý den,';
   const appUrl = process.env.APP_URL || 'https://wiseagent.cz';
   const transporter = nodemailer.createTransport({
@@ -158,6 +170,7 @@ async function sendNotification(client, processed) {
     from: client.email,
     to: client.email,
     subject,
+    headers: { 'X-Wise-Agent-Notification': '1' },
     text: `${greeting}\n\ndnes jsme zkontrolovali vaši emailovou schránku a připravili ${pluralNavrhu(processed)} odpovědí.\n\nPřihlaste se a schvalte je: ${appUrl}/klient`,
   });
 }
@@ -334,6 +347,12 @@ module.exports = async function handler(req, res) {
         for (const email of emails) {
           const currentCount = (await redis.get(countKey)) || 0;
           if (currentCount >= limit) { completed = false; break; }
+
+          if (email.isNotification) {
+            lastUid = Number(email.uid);
+            await saveState();
+            continue;
+          }
 
           const id = `email_${clientId}_${email.uid}_${Date.now()}`;
 
