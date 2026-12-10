@@ -2,7 +2,7 @@ const { redis, clientIp } = require('./_auth');
 
 const DAILY_LIMIT = 10;
 const MODEL = 'claude-sonnet-5-5';
-const MAX_TOKENS = 1000;
+const MAX_TOKENS = 2000;
 const MAX_SYSTEM_CHARS = 5000;
 const MAX_MESSAGE_CHARS = 6000;
 

@@ -275,7 +275,7 @@ async function generateReply(email, client, knowledge, urlContent) {
     },
     body: JSON.stringify({
       model: 'claude-sonnet-5-5',
-      max_tokens: 1000,
+      max_tokens: 2000,
       // No extended thinking, like the previous model; the whole budget goes to the reply
       thinking: { type: 'between_tools' },
       output_config: { effort: 'high' },
