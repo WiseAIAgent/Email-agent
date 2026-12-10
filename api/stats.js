@@ -1,5 +1,6 @@
 const { redis, getAuthContext, sendAuthError } = require('./_auth');
 const { isModelAvailable } = require('./_anthropic');
+const { notifyAdmin } = require('./_notify');
 
 const MAX_RUN_AGE_HOURS = 26;
 
@@ -19,6 +20,12 @@ async function handleHealth(res) {
   else if (ageHours > MAX_RUN_AGE_HOURS) problems.push(`Poslední kontrola schránek proběhla před ${Math.round(ageHours)} h.`);
   if (run?.errors?.length) problems.push(`Poslední kontrola schránek skončila s chybami (${run.errors.length}).`);
   if (model === 'missing') problems.push('Anthropic už hlavní AI model nenabízí, agent běží na záložním.');
+
+  // Covers what the cron can't report itself, e.g. a cron that never ran; throttled, so callers can't spam it
+  if (problems.length > 0) {
+    await notifyAdmin('health', 'Wise Agent: kontrola zjistila problém',
+      `Kontrola wiseagent.cz našla tyto problémy:\n\n- ${problems.join('\n- ')}\n\nPodrobnosti uvidíš v adminu (Poslední kontrola schránek) a ve Vercelu v Logs.`);
+  }
 
   return res.status(200).json({ ok: problems.length === 0, problems, lastRunAt: run?.at || null });
 }
