@@ -94,7 +94,8 @@ module.exports = async function handler(req, res) {
       sumDailyCounter('demo_requests', period, cutoffs),
     ]);
 
-    return res.status(200).json({ clients: stats, demoVisits, demoRequests });
+    const cronLastRun = await redis.get('cron_last_run');
+    return res.status(200).json({ clients: stats, demoVisits, demoRequests, cronLastRun });
   } catch (e) {
     console.error('stats error:', e);
     return res.status(500).json({ error: 'Chyba serveru.' });

@@ -2,6 +2,8 @@ const Imap = require('imap');
 const { simpleParser } = require('mailparser');
 const nodemailer = require('nodemailer');
 const { redis, decryptSecret, encryptSecret, isEncrypted } = require('./_auth');
+const { callClaude } = require('./_anthropic');
+const { notifyAdmin } = require('./_notify');
 
 const BATCH_SIZE = 10;
 
@@ -265,24 +267,10 @@ async function generateReply(email, client, knowledge, urlContent) {
     userContent = emailText;
   }
 
-  const response = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': process.env.ANTHROPIC_API_KEY,
-      'anthropic-version': '2023-06-01',
-      'anthropic-beta': 'server-side-fallback-2026-07-01',
-    },
-    body: JSON.stringify({
-      model: 'claude-sonnet-5-5',
-      max_tokens: 2000,
-      // No extended thinking, like the previous model; the whole budget goes to the reply
-      thinking: { type: 'between_tools' },
-      output_config: { effort: 'high' },
-      fallbacks: 'default',
-      system: buildSystemPrompt(client, kb.urls, urlContent),
-      messages: [{ role: 'user', content: userContent }]
-    })
+  const response = await callClaude({
+    max_tokens: 2000,
+    system: buildSystemPrompt(client, kb.urls, urlContent),
+    messages: [{ role: 'user', content: userContent }],
   });
   if (!response.ok) {
     const err = await response.json().catch(() => ({}));
@@ -290,6 +278,26 @@ async function generateReply(email, client, knowledge, urlContent) {
   }
   const data = await response.json();
   return data.content?.map(b => b.text || '').join('') || '';
+}
+
+// Keeps the last run for the admin panel and emails the operator when anything failed
+async function recordRun(results) {
+  const errors = results.filter(r => r.error);
+  const processed = results.reduce((sum, r) => sum + (r.processed || 0), 0);
+  await redis.set('cron_last_run', {
+    at: new Date().toISOString(),
+    clients: results.length,
+    processed,
+    errors: errors.map(r => ({ name: r.name || r.clientId || 'celý běh', error: String(r.error).slice(0, 300) })),
+  }).catch(() => {});
+  if (errors.length === 0) return;
+  await notifyAdmin(
+    'cron',
+    `Wise Agent: chyba při kontrole schránek (${errors.length})`,
+    'Při kontrole schránek se něco nepovedlo:\n\n'
+      + errors.map(r => `- ${r.name || r.clientId || 'celý běh'}: ${r.error}`).join('\n')
+      + '\n\nPodrobnosti najdeš ve Vercelu v Logs u /api/cron (logy vydrží hodinu).',
+  );
 }
 
 module.exports = async function handler(req, res) {
@@ -436,9 +444,11 @@ module.exports = async function handler(req, res) {
       }
     }
 
+    await recordRun(results);
     return res.status(200).json({ results });
   } catch (e) {
     console.error('Cron error:', e);
+    await recordRun([{ error: e.message }]);
     return res.status(500).json({ error: e.message });
   }
 }

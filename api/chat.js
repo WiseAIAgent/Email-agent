@@ -1,12 +1,13 @@
 const { redis, clientIp } = require('./_auth');
+const { callClaude } = require('./_anthropic');
+const { notifyAdmin } = require('./_notify');
 
 const DAILY_LIMIT = 10;
-const MODEL = 'claude-sonnet-5-5';
 const MAX_TOKENS = 2000;
 const MAX_SYSTEM_CHARS = 5000;
 const MAX_MESSAGE_CHARS = 6000;
 
-// The demo may only send one system prompt and one user message; model and limits are fixed here
+// The demo may only send one system prompt and one user message; model and limits are fixed on the server
 function buildDemoRequest(body) {
   const { system, messages } = body || {};
   if (typeof system !== 'string' || system.length > MAX_SYSTEM_CHARS) return null;
@@ -14,12 +15,7 @@ function buildDemoRequest(body) {
   const [msg] = messages;
   if (msg?.role !== 'user' || typeof msg.content !== 'string' || !msg.content.trim() || msg.content.length > MAX_MESSAGE_CHARS) return null;
   return {
-    model: MODEL,
     max_tokens: MAX_TOKENS,
-    // No extended thinking, like the previous model; keeps the streamed demo fast
-    thinking: { type: 'between_tools' },
-    output_config: { effort: 'high' },
-    fallbacks: 'default',
     system,
     messages: [{ role: 'user', content: msg.content }],
     stream: true,
@@ -46,20 +42,13 @@ module.exports = async function handler(req, res) {
       });
     }
 
-    const upstream = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-        'anthropic-beta': 'server-side-fallback-2026-07-01',
-      },
-      body: JSON.stringify(payload)
-    });
+    const upstream = await callClaude(payload);
 
     if (!upstream.ok) {
       const detail = await upstream.text().catch(() => '');
       console.error('Anthropic error', upstream.status, detail.slice(0, 500));
+      await notifyAdmin('chat', 'Wise Agent: demo nefunguje',
+        `Demo na wiseagent.cz/demo nemohlo vygenerovat odpověď.\n\nAnthropic vrátil ${upstream.status}:\n${detail.slice(0, 500)}`);
       return res.status(502).json({ error: 'Generování se nepodařilo. Zkuste to prosím za chvíli.' });
     }
 
