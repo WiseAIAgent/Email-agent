@@ -45,4 +45,17 @@ async function callClaude(body) {
   return send(FALLBACK_MODEL, body);
 }
 
-module.exports = { callClaude };
+// true / false when Anthropic says whether it serves the model, null when the check itself failed
+async function isModelAvailable(model = PRIMARY_MODEL) {
+  try {
+    const res = await fetch(`https://api.anthropic.com/v1/models/${encodeURIComponent(model)}`, {
+      headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01' },
+    });
+    if (res.status === 404) return false;
+    return res.ok ? true : null;
+  } catch {
+    return null;
+  }
+}
+
+module.exports = { callClaude, isModelAvailable };

@@ -1,4 +1,27 @@
 const { redis, getAuthContext, sendAuthError } = require('./_auth');
+const { isModelAvailable } = require('./_anthropic');
+
+const MAX_RUN_AGE_HOURS = 26;
+
+// Public health check for external monitoring: no client data, only whether the agent works
+async function handleHealth(res) {
+  const run = await redis.get('cron_last_run');
+  let model = await redis.get('health:model');
+  if (!model) {
+    const available = await isModelAvailable();
+    model = available === false ? 'missing' : 'ok';
+    if (available !== null) await redis.set('health:model', model, { ex: 3600 });
+  }
+
+  const problems = [];
+  const ageHours = run ? (Date.now() - Date.parse(run.at)) / 36e5 : null;
+  if (!run) problems.push('Kontrola schránek zatím neproběhla.');
+  else if (ageHours > MAX_RUN_AGE_HOURS) problems.push(`Poslední kontrola schránek proběhla před ${Math.round(ageHours)} h.`);
+  if (run?.errors?.length) problems.push(`Poslední kontrola schránek skončila s chybami (${run.errors.length}).`);
+  if (model === 'missing') problems.push('Anthropic už hlavní AI model nenabízí, agent běží na záložním.');
+
+  return res.status(200).json({ ok: problems.length === 0, problems, lastRunAt: run?.at || null });
+}
 
 const TRACKED_PAGES = new Set(['demo']);
 
@@ -38,6 +61,8 @@ module.exports = async function handler(req, res) {
 
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
   try {
+    if (req.query?.health !== undefined) return await handleHealth(res);
+
     const auth = await getAuthContext(req);
     if (auth?.type !== 'admin') return sendAuthError(res, auth);
 
