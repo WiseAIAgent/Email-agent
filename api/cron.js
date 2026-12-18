@@ -5,7 +5,10 @@ const { redis, decryptSecret, encryptSecret, isEncrypted, needsReencryption, has
 const { callClaude } = require('./_anthropic');
 const { notifyAdmin } = require('./_notify');
 
-const BATCH_SIZE = 10;
+const BATCH_SIZE = 25;
+// Vercel Hobby stops a function at 300 s; leave room to save state and record the run
+const RUN_TIME_BUDGET_MS = 240 * 1000;
+const TIME_UP_MESSAGE = 'Nestihlo se v časovém limitu běhu, zbytek zpracuje příští kontrola.';
 
 // Returns new emails after state.lastUid, oldest first, plus the mailbox UID info.
 // Without a known state (new client), only emails received since sinceTs are taken, so old mail is never answered.
@@ -332,8 +335,13 @@ module.exports = async function handler(req, res) {
 
     const today = new Date().toISOString().split('T')[0];
     const results = [];
+    const deadline = Date.now() + RUN_TIME_BUDGET_MS;
 
     for (const clientId of clientIds) {
+      if (Date.now() > deadline) {
+        results.push({ clientId, error: TIME_UP_MESSAGE });
+        continue;
+      }
       let client = await redis.get(`client:${clientId}`);
       if (!client) continue;
       try {
@@ -376,7 +384,9 @@ module.exports = async function handler(req, res) {
         const urlContent = emails.length > 0 ? await getKnowledgeUrlContent(clientId, knowledge.urls).catch(() => '') : '';
 
         let completed = true;
+        let timedOut = false;
         for (const email of emails) {
+          if (Date.now() > deadline) { completed = false; timedOut = true; break; }
           const currentCount = (await redis.get(countKey)) || 0;
           if (currentCount >= limit) { completed = false; break; }
 
@@ -461,7 +471,7 @@ module.exports = async function handler(req, res) {
           }
         }
 
-        results.push({ clientId, name: client.companyName, processed });
+        results.push({ clientId, name: client.companyName, processed, ...(timedOut && { error: TIME_UP_MESSAGE }) });
       } catch (err) {
         console.error(`Error for client ${clientId}:`, err.message);
         results.push({ clientId, name: client.companyName, error: err.message });
