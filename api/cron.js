@@ -280,6 +280,16 @@ async function generateReply(email, client, knowledge, urlContent) {
   return data.content?.map(b => b.text || '').join('') || '';
 }
 
+// Records saved before encryption may still hold a plaintext mailbox password or the old panel password (clientPassword)
+async function cleanupLegacySecrets(clientId, client) {
+  const needsEncryption = client.emailPassword && !isEncrypted(client.emailPassword) && process.env.ENCRYPTION_KEY;
+  if (!needsEncryption && client.clientPassword === undefined) return client;
+  const { clientPassword, ...cleaned } = client;
+  if (needsEncryption) cleaned.emailPassword = encryptSecret(client.emailPassword);
+  await redis.set(`client:${clientId}`, cleaned);
+  return cleaned;
+}
+
 // Keeps the last run for the admin panel and emails the operator when anything failed
 async function recordRun(results) {
   const errors = results.filter(r => r.error);
@@ -314,8 +324,15 @@ module.exports = async function handler(req, res) {
     const results = [];
 
     for (const clientId of clientIds) {
-      const client = await redis.get(`client:${clientId}`);
-      if (!client || !client.active) continue;
+      let client = await redis.get(`client:${clientId}`);
+      if (!client) continue;
+      try {
+        client = await cleanupLegacySecrets(clientId, client);
+      } catch (e) {
+        console.error(`Secret cleanup failed for client ${clientId}:`, e.message);
+        results.push({ clientId, name: client.companyName, error: `Zašifrování hesla ke schránce selhalo: ${e.message}` });
+      }
+      if (!client.active) continue;
       if (!client.imapHost || !client.emailPassword) {
         results.push({ clientId, name: client.companyName, message: 'Schránka zatím není připojená' });
         continue;
@@ -332,9 +349,6 @@ module.exports = async function handler(req, res) {
 
       let processed = 0;
       try {
-        if (client.emailPassword && !isEncrypted(client.emailPassword) && process.env.ENCRYPTION_KEY) {
-          await redis.set(`client:${clientId}`, { ...client, emailPassword: encryptSecret(client.emailPassword) });
-        }
         // Remembers the last processed UID per mailbox, so no email is handled twice
         const stateKey = `imap_state:${clientId}`;
         const mailboxId = `${client.email}|${client.imapHost}`;
