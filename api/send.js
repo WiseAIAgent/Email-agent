@@ -47,7 +47,10 @@ module.exports = async function handler(req, res) {
 
     record.status = 'sent';
     record.sentAt = new Date().toISOString();
+    // Keep the agent's original draft next to what was actually sent, to see what owners change
+    if (record.draft === undefined) record.draft = record.reply || '';
     record.reply = replyText;
+    record.edited = replyText.trim() !== String(record.draft).trim();
     await redis.set(`email:${emailId}`, record);
 
     return res.status(200).json({ success: true });
