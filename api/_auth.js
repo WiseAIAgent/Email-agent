@@ -103,31 +103,53 @@ function sendAuthError(res, auth) {
   return res.status(401).json({ error: 'Unauthorized' });
 }
 
-// Mailbox passwords must be readable again for IMAP/SMTP, so they are encrypted (AES-256-GCM), not hashed
-const ENC_PREFIX = 'enc:v1:';
+// Mailbox passwords must be readable again for IMAP/SMTP, so they are encrypted (AES-256-GCM), not hashed.
+// The prefix says which key encrypted a value, so the key can be rotated: v1 = ENCRYPTION_KEY, v2 = ENCRYPTION_KEY_V2.
+const KEY_VERSIONS = { 'enc:v1:': 'ENCRYPTION_KEY', 'enc:v2:': 'ENCRYPTION_KEY_V2' };
 
-function encryptionKey() {
-  const key = Buffer.from(process.env.ENCRYPTION_KEY || '', 'base64');
-  if (key.length !== 32) throw new Error('ENCRYPTION_KEY must be 32 bytes encoded as base64');
+function keyFromEnv(name) {
+  const key = Buffer.from(process.env[name] || '', 'base64');
+  if (key.length !== 32) throw new Error(`${name} must be 32 bytes encoded as base64`);
   return key;
 }
 
+function currentPrefix() {
+  return process.env.ENCRYPTION_KEY_V2 ? 'enc:v2:' : 'enc:v1:';
+}
+
+function hasEncryptionKey() {
+  return Boolean(process.env.ENCRYPTION_KEY_V2 || process.env.ENCRYPTION_KEY);
+}
+
 function encryptSecret(plain) {
+  const prefix = currentPrefix();
   const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', encryptionKey(), iv);
+  const cipher = crypto.createCipheriv('aes-256-gcm', keyFromEnv(KEY_VERSIONS[prefix]), iv);
   const ciphertext = Buffer.concat([cipher.update(String(plain), 'utf8'), cipher.final()]);
-  return ENC_PREFIX + [iv, cipher.getAuthTag(), ciphertext].map(b => b.toString('base64')).join(':');
+  return prefix + [iv, cipher.getAuthTag(), ciphertext].map(b => b.toString('base64')).join(':');
+}
+
+function encryptionPrefix(value) {
+  if (typeof value !== 'string') return null;
+  return Object.keys(KEY_VERSIONS).find(p => value.startsWith(p)) || null;
 }
 
 function isEncrypted(value) {
-  return typeof value === 'string' && value.startsWith(ENC_PREFIX);
+  return encryptionPrefix(value) !== null;
+}
+
+// Encrypted, but with an older key than the one new values get
+function needsReencryption(value) {
+  const prefix = encryptionPrefix(value);
+  return prefix !== null && prefix !== currentPrefix();
 }
 
 // Values saved before encryption was introduced are still plaintext and are returned as-is
 function decryptSecret(value) {
-  if (!isEncrypted(value)) return value;
-  const [iv, tag, ciphertext] = value.slice(ENC_PREFIX.length).split(':').map(s => Buffer.from(s, 'base64'));
-  const decipher = crypto.createDecipheriv('aes-256-gcm', encryptionKey(), iv);
+  const prefix = encryptionPrefix(value);
+  if (!prefix) return value;
+  const [iv, tag, ciphertext] = value.slice(prefix.length).split(':').map(s => Buffer.from(s, 'base64'));
+  const decipher = crypto.createDecipheriv('aes-256-gcm', keyFromEnv(KEY_VERSIONS[prefix]), iv);
   decipher.setAuthTag(tag);
   return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
 }
@@ -135,5 +157,5 @@ function decryptSecret(value) {
 module.exports = {
   redis, getAuthContext, sendAuthError, FORBIDDEN, LOCKED,
   clientIp, rateLimit, logSecurityEvent,
-  encryptSecret, decryptSecret, isEncrypted,
+  encryptSecret, decryptSecret, isEncrypted, needsReencryption, hasEncryptionKey,
 };
