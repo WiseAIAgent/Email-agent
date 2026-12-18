@@ -1,7 +1,7 @@
 const Imap = require('imap');
 const { simpleParser } = require('mailparser');
 const nodemailer = require('nodemailer');
-const { redis, decryptSecret, encryptSecret, isEncrypted } = require('./_auth');
+const { redis, decryptSecret, encryptSecret, isEncrypted, needsReencryption, hasEncryptionKey } = require('./_auth');
 const { callClaude } = require('./_anthropic');
 const { notifyAdmin } = require('./_notify');
 
@@ -247,19 +247,24 @@ async function generateReply(email, client, knowledge, urlContent) {
   const kb = knowledge || { urls: [], screenshots: [] };
   const emailText = `Od: ${email.from}\nPředmět: ${email.subject}\n\n${email.text}\n\nNapiš odpověď.`;
 
+  // Everything before the email text is the same for all of a client's emails in one run, so it is
+  // marked for prompt caching; later emails then read it from the cache at a fraction of the price
+  const cache = { cache_control: { type: 'ephemeral' } };
+
   // Build user content — include screenshots as vision images (max 5 to control token cost)
   let userContent;
   const shots = (kb.screenshots || []).slice(0, 5);
   if (shots.length > 0) {
     userContent = [
       { type: 'text', text: `Kontext — screenshoty webu a materiálů klienta (${shots.length}):` },
-      ...shots.map(s => ({
+      ...shots.map((s, i) => ({
         type: 'image',
         source: {
           type: 'base64',
           media_type: 'image/jpeg',
           data: s.data.replace(/^data:image\/\w+;base64,/, ''),
         },
+        ...(i === shots.length - 1 && cache),
       })),
       { type: 'text', text: emailText },
     ];
@@ -269,7 +274,7 @@ async function generateReply(email, client, knowledge, urlContent) {
 
   const response = await callClaude({
     max_tokens: 2000,
-    system: buildSystemPrompt(client, kb.urls, urlContent),
+    system: [{ type: 'text', text: buildSystemPrompt(client, kb.urls, urlContent), ...cache }],
     messages: [{ role: 'user', content: userContent }],
   });
   if (!response.ok) {
@@ -277,15 +282,20 @@ async function generateReply(email, client, knowledge, urlContent) {
     throw new Error(`Anthropic API ${response.status}: ${err.error?.message || 'unknown error'}`);
   }
   const data = await response.json();
+  const u = data.usage || {};
+  console.log(`usage ${client.id}: input ${u.input_tokens}, cache read ${u.cache_read_input_tokens || 0}, cache write ${u.cache_creation_input_tokens || 0}, output ${u.output_tokens}`);
   return data.content?.map(b => b.text || '').join('') || '';
 }
 
-// Records saved before encryption may still hold a plaintext mailbox password or the old panel password (clientPassword)
+// Encrypts plaintext mailbox passwords, moves ones encrypted with an older key to the current key,
+// and drops the old plaintext panel password (clientPassword)
 async function cleanupLegacySecrets(clientId, client) {
-  const needsEncryption = client.emailPassword && !isEncrypted(client.emailPassword) && process.env.ENCRYPTION_KEY;
-  if (!needsEncryption && client.clientPassword === undefined) return client;
+  const pass = client.emailPassword;
+  const needsEncryption = pass && !isEncrypted(pass) && hasEncryptionKey();
+  const reencrypt = pass && needsReencryption(pass);
+  if (!needsEncryption && !reencrypt && client.clientPassword === undefined) return client;
   const { clientPassword, ...cleaned } = client;
-  if (needsEncryption) cleaned.emailPassword = encryptSecret(client.emailPassword);
+  if (needsEncryption || reencrypt) cleaned.emailPassword = encryptSecret(decryptSecret(pass));
   await redis.set(`client:${clientId}`, cleaned);
   return cleaned;
 }
