@@ -12,7 +12,7 @@ const TIME_UP_MESSAGE = 'Nestihlo se v časovém limitu běhu, zbytek zpracuje p
 
 // Returns new emails after state.lastUid, oldest first, plus the mailbox UID info.
 // Without a known state (new client), only emails received since sinceTs are taken, so old mail is never answered.
-function fetchEmailsForClient(client, state, sinceTs) {
+function fetchEmailsOnce(client, state, sinceTs) {
   return new Promise((resolve, reject) => {
     const imap = new Imap({
       user: client.email,
@@ -94,6 +94,30 @@ function fetchEmailsForClient(client, state, sinceTs) {
     imap.once('error', reject);
     imap.connect();
   });
+}
+
+const RETRY_DELAY_MS = 3000;
+// A retry may take up to connTimeout + authTimeout plus the fetch; skip it when the run is close to its time limit
+const RETRY_MIN_TIME_LEFT_MS = 60 * 1000;
+const TRANSIENT_CODES = new Set(['ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ECONNABORTED', 'EAI_AGAIN']);
+
+// Dropped connections and timeouts usually pass on a second try; wrong passwords or hosts do not
+function isTransientImapError(err) {
+  if (!err) return false;
+  if (TRANSIENT_CODES.has(err.code)) return true;
+  return err.source === 'timeout' || err.source === 'timeout-auth';
+}
+
+// Tries the mailbox once more after a short pause when the first attempt hits a network error
+async function fetchEmailsForClient(client, state, sinceTs, deadline) {
+  try {
+    return await fetchEmailsOnce(client, state, sinceTs);
+  } catch (err) {
+    if (!isTransientImapError(err) || Date.now() + RETRY_MIN_TIME_LEFT_MS > deadline) throw err;
+    console.warn(`IMAP ${client.id}: ${err.message}, trying again`);
+    await new Promise(r => setTimeout(r, RETRY_DELAY_MS));
+    return fetchEmailsOnce(client, state, sinceTs);
+  }
 }
 
 // Bump when the prompt changes; every draft records the version that wrote it
@@ -408,7 +432,7 @@ module.exports = async function handler(req, res) {
         const state = saved?.mailbox === mailboxId ? saved : null;
 
         const sinceTs = Date.parse(client.mailboxConnectedAt) || Date.now() - 24 * 60 * 60 * 1000;
-        const { emails, mailbox, fetched, skippedUid } = await fetchEmailsForClient(client, state, sinceTs);
+        const { emails, mailbox, fetched, skippedUid } = await fetchEmailsForClient(client, state, sinceTs, deadline);
         const known = !!state && state.uidValidity === mailbox.uidValidity;
         let lastUid = known ? state.lastUid : (fetched > 0 ? skippedUid : mailbox.uidNext - 1);
         const saveState = () => redis.set(stateKey, { mailbox: mailboxId, uidValidity: mailbox.uidValidity, lastUid });
