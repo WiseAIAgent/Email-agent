@@ -14,17 +14,21 @@ async function handleHealth(res) {
     if (available !== null) await redis.set('health:model', model, { ex: 3600 });
   }
 
-  const problems = [];
+  // Problems the cron can't report itself: it never ran, or the model is gone
+  const alertProblems = [];
   const ageHours = run ? (Date.now() - Date.parse(run.at)) / 36e5 : null;
-  if (!run) problems.push('Kontrola schránek zatím neproběhla.');
-  else if (ageHours > MAX_RUN_AGE_HOURS) problems.push(`Poslední kontrola schránek proběhla před ${Math.round(ageHours)} h.`);
-  if (run?.errors?.length) problems.push(`Poslední kontrola schránek skončila s chybami (${run.errors.length}).`);
-  if (model === 'missing') problems.push('Anthropic už hlavní AI model nenabízí, agent běží na záložním.');
+  if (!run) alertProblems.push('Kontrola schránek zatím neproběhla.');
+  else if (ageHours > MAX_RUN_AGE_HOURS) alertProblems.push(`Poslední kontrola schránek proběhla před ${Math.round(ageHours)} h.`);
+  if (model === 'missing') alertProblems.push('Anthropic už hlavní AI model nenabízí, agent běží na záložním.');
 
-  // Covers what the cron can't report itself, e.g. a cron that never ran; throttled, so callers can't spam it
-  if (problems.length > 0) {
+  // Errors from the last run are still reported here, but the cron already emailed them, so no second alert
+  const problems = [...alertProblems];
+  if (run?.errors?.length) problems.push(`Poslední kontrola schránek skončila s chybami (${run.errors.length}).`);
+
+  // Throttled, so callers of this public endpoint can't spam the inbox
+  if (alertProblems.length > 0) {
     await notifyAdmin('health', 'Wise Agent: kontrola zjistila problém',
-      `Kontrola wiseagent.cz našla tyto problémy:\n\n- ${problems.join('\n- ')}\n\nPodrobnosti uvidíš v adminu (Poslední kontrola schránek) a ve Vercelu v Logs.`);
+      `Kontrola wiseagent.cz našla tyto problémy:\n\n- ${alertProblems.join('\n- ')}\n\nPodrobnosti uvidíš v adminu (Poslední kontrola schránek) a ve Vercelu v Logs.`);
   }
 
   return res.status(200).json({ ok: problems.length === 0, problems, lastRunAt: run?.at || null });
