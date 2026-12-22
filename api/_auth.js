@@ -165,7 +165,7 @@ function decryptSecret(value) {
 }
 
 module.exports = {
-  redis, getAuthContext, sendAuthError, FORBIDDEN, LOCKED,
+  redis, clerkClient, getAuthContext, sendAuthError, FORBIDDEN, LOCKED,
   clientIp, rateLimit, logSecurityEvent,
   encryptSecret, decryptSecret, isEncrypted, needsReencryption, hasEncryptionKey,
 };

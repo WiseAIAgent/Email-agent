@@ -234,7 +234,7 @@ textarea{resize:vertical;line-height:1.6}
       <div class="section-div">Základní informace</div>
       <div class="form-grid">
         <div class="field"><label>Název firmy *</label><input type="text" id="f-name" placeholder="Elektro Novák" /></div>
-        <div class="field"><label>E-mailová adresa *</label><input type="text" id="f-email" placeholder="podpora@firma.cz" /><div class="field-hint">Musí souhlasit s emailem Clerk účtu klienta.</div></div>
+        <div class="field"><label>E-mailová adresa *</label><input type="text" id="f-email" placeholder="podpora@firma.cz" /><div class="field-hint">Schránka, kterou agent čte. Klient ji v portálu nemůže změnit. Přístup do portálu dáš tlačítkem „Pozvat do portálu“.</div></div>
       </div>
 
       <div class="section-div">Nastavení</div>
@@ -443,6 +443,7 @@ async function loadClients(){
         <div class="client-footer">
           <div class="client-actions">
             <button class="btn btn-secondary btn-sm" onclick="editClient('${c.id}')">Upravit</button>
+            <button class="btn btn-secondary btn-sm" onclick="inviteClient('${c.id}')">Pozvat do portálu</button>
             <button class="btn btn-sm" style="background:${c.active?'var(--danger-bg)':'var(--success-bg,#e6f9f0)'};color:${c.active?'var(--danger)':'var(--success,#1a7f4b)'};border:1px solid ${c.active?'var(--danger-bg)':'var(--success-bg,#e6f9f0)'}" onclick="toggleActive('${c.id}',${c.active})">${c.active?'Deaktivovat':'Aktivovat'}</button>
             <button class="btn btn-danger btn-sm" onclick="deleteClient('${c.id}')">Smazat</button>
           </div>
@@ -565,6 +566,22 @@ async function saveClient(){
     closeModal();loadClients();loadStats();
   }catch(e){alert('Chyba: '+e.message);}
   btn.disabled=false;btn.textContent=editingId?'Uložit změny':'Uložit klienta';
+}
+
+// Sends a Clerk invitation carrying the client ID, or links an existing verified account
+async function inviteClient(id) {
+  const c = allClients.find(c => c.id === id);
+  if (!c) return;
+  const email = prompt(`Na jaký email poslat pozvánku do klientského portálu pro „${c.companyName || id}“?`, c.email || '');
+  if (!email || !email.trim()) return;
+  try {
+    const res = await fetch('/api/clients?action=invite', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-admin-secret': adminSecret }, body: JSON.stringify({ id, email: email.trim() }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { alert(data.error || `Pozvánku se nepodařilo odeslat (chyba ${res.status}).`); return; }
+    alert(data.linked
+      ? `Účet ${email.trim()} už existoval a je teď propojený s klientem. Klient se může rovnou přihlásit.`
+      : `Pozvánka odeslána na ${email.trim()}. Po registraci bude účet rovnou propojený s klientem.`);
+  } catch (e) { alert('Chyba: ' + e.message); }
 }
 
 async function toggleActive(id, currentlyActive) {

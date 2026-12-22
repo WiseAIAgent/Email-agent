@@ -1,4 +1,4 @@
-const { redis, getAuthContext, sendAuthError, encryptSecret } = require('./_auth');
+const { redis, clerkClient, getAuthContext, sendAuthError, encryptSecret, logSecurityEvent } = require('./_auth');
 
 const MASK = '••••••••';
 
@@ -165,6 +165,46 @@ async function handleClientUpdate(req, res, auth) {
   return res.status(200).json({ success: true });
 }
 
+// Gives a person access to one client's portal. The client ID goes into Clerk public metadata,
+// which only the backend can write, so access never depends on the email address alone.
+async function handleAdminInvite(req, res) {
+  const { id, email: rawEmail } = req.body || {};
+  if (typeof id !== 'string' || !/^client_[\w-]+$/.test(id)) return res.status(400).json({ error: 'Neplatné id' });
+  const client = await redis.get(`client:${id}`);
+  if (!client) return res.status(404).json({ error: 'Klient nenalezen' });
+  const email = String(rawEmail ?? '').trim().toLowerCase();
+  if (!EMAIL_RE.test(email) || email.length > 200) return res.status(400).json({ error: 'Neplatná emailová adresa.' });
+  const publicMetadata = { clientId: id };
+
+  try {
+    // An existing account is linked directly, but only once it has verified the address
+    const { data: users } = await clerkClient.users.getUserList({ emailAddress: [email] });
+    const user = users[0];
+    if (user) {
+      const address = user.emailAddresses.find(e => e.emailAddress.toLowerCase() === email);
+      if (address?.verification?.status !== 'verified') {
+        return res.status(400).json({ error: 'Účet s tímto emailem už existuje, ale email nemá ověřený. Prověř ho v Clerku a propoj ho tam ručně, nebo ho zablokuj.' });
+      }
+      const current = user.publicMetadata?.clientId;
+      if (current && current !== id) {
+        return res.status(409).json({ error: `Účet ${email} už je propojený s jiným klientem (${current}).` });
+      }
+      await clerkClient.users.updateUserMetadata(user.id, { publicMetadata });
+      await logSecurityEvent('client_linked', req, { clientId: id, userId: user.id });
+      return res.status(200).json({ success: true, linked: true });
+    }
+
+    // The metadata moves to the new account when the invitation is accepted
+    await clerkClient.invitations.createInvitation({ emailAddress: email, publicMetadata, ignoreExisting: true });
+    await logSecurityEvent('client_invited', req, { clientId: id });
+    return res.status(200).json({ success: true, invited: true });
+  } catch (e) {
+    const detail = e?.errors?.[0]?.longMessage || e?.errors?.[0]?.message || e.message;
+    console.error('invite error:', detail);
+    return res.status(502).json({ error: `Clerk pozvánku odmítl: ${detail}` });
+  }
+}
+
 // Delete every key matching a glob pattern, one SCAN batch at a time
 async function scanDel(match) {
   let cursor = '0';
@@ -205,6 +245,7 @@ module.exports = async function handler(req, res) {
     if (req.method === 'PATCH') return isAdmin ? handleAdminUpdate(req, res) : handleClientUpdate(req, res, auth);
     if (req.method === 'POST' || req.method === 'DELETE') {
       if (!isAdmin) return res.status(403).json({ error: 'Forbidden' });
+      if (req.method === 'POST' && req.query?.action === 'invite') return handleAdminInvite(req, res);
       return req.method === 'POST' ? handleAdminCreate(req, res) : handleAdminDelete(req, res);
     }
     return res.status(405).json({ error: 'Method not allowed' });
