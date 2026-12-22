@@ -286,6 +286,11 @@
         </div>
 
         <input type="hidden" name="tarif" id="tarif">
+        <!-- Left empty by people; bots that fill every field are ignored by the server -->
+        <div aria-hidden="true" style="position:absolute;left:-10000px;top:auto;width:1px;height:1px;overflow:hidden">
+          <label for="f-website">Web</label>
+          <input type="text" id="f-website" name="website" tabindex="-1" autocomplete="off" />
+        </div>
         <button type="submit" class="btn-submit">Odeslat žádost o konzultaci →</button>
         <p class="form-note">Bez závazku · Zdarma · Odpovíme do 24 hodin</p>
       </form>
@@ -337,6 +342,7 @@
       phone: document.getElementById('f-phone').value.trim(),
       note: document.getElementById('f-note').value.trim(),
       tarif: document.getElementById('tarif').value || '',
+      website: document.getElementById('f-website').value,
     };
 
     try {

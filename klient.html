@@ -892,17 +892,16 @@ async function sendFeedback() {
   const message = document.getElementById('fb-message').value.trim();
   if (!message) { document.getElementById('fb-message').focus(); return; }
   const type = document.getElementById('fb-type').value;
-  const userEmail = clerk?.user?.emailAddresses?.[0]?.emailAddress || '';
   const btn = document.getElementById('fb-send');
   btn.disabled = true;
   btn.textContent = 'Odesílám…';
   try {
     const res = await fetch('/api/feedback', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message, type, userEmail }),
+      headers: { 'Content-Type': 'application/json', ...(await getToken()) },
+      body: JSON.stringify({ message, type }),
     });
-    if (!res.ok) throw new Error(await res.text());
+    if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || `chyba ${res.status}`);
     document.getElementById('fb-success').style.display = 'block';
     btn.style.display = 'none';
     setTimeout(closeFeedback, 2000);
