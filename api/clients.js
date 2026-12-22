@@ -11,6 +11,7 @@ const TEXT_LIMITS = {
 const BOOL_FIELDS = ['usePlural', 'useSignature'];
 const PROCESS_MODES = new Set(['unread', 'all']);
 const HOST_RE = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PRIVATE_HOST_RE = /^(127\.|10\.|0\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/;
 
 function isHttpUrl(value) {
@@ -135,12 +136,24 @@ async function handleClientUpdate(req, res, auth) {
   const { updates, error } = pickClientUpdates(body);
   if (error) return res.status(400).json({ error });
 
+  // The mailbox address is set by the admin; a client may only fill it in while none is set
   if (body.email != null) {
     const email = String(body.email).trim();
-    if (email.toLowerCase() !== auth.email.toLowerCase()) {
-      return res.status(400).json({ error: 'Emailová schránka musí být stejná jako email, kterým se přihlašujete.' });
+    if (existing.email) {
+      if (email.toLowerCase() !== String(existing.email).toLowerCase()) {
+        return res.status(400).json({ error: 'Adresu schránky může změnit jen Wise Agent. Napište nám prosím na info@wiseagent.cz.' });
+      }
+    } else {
+      if (!EMAIL_RE.test(email) || email.length > 200) return res.status(400).json({ error: 'Neplatná emailová adresa.' });
+      updates.email = email;
     }
-    updates.email = auth.email;
+  }
+
+  // The saved mailbox password goes to whatever server is set, so a new server needs the password typed again
+  const hostChanged = ['imapHost', 'smtpHost']
+    .some(k => updates[k] && updates[k] !== String(existing[k] || '').toLowerCase());
+  if (hostChanged && !updates.emailPassword && existing.emailPassword) {
+    return res.status(400).json({ error: 'Při změně serveru zadejte prosím znovu heslo ke schránce.' });
   }
 
   const updated = { ...existing, ...updates };

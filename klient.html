@@ -659,7 +659,8 @@ function showApp() {
 async function fetchClientData() {
   try {
     const res = await fetch('/api/clients', { headers: await getToken() });
-    return { status: res.status, data: res.ok ? await res.json() : null };
+    const body = await res.json().catch(() => null);
+    return { status: res.status, data: res.ok ? body : null, deactivated: !!body?.deactivated };
   } catch { return { status: 0, data: null }; }
 }
 
@@ -677,13 +678,17 @@ function showAccountMessage(title, html) {
 
 async function checkOnboarding() {
   document.getElementById('loading-wrap').style.display = 'flex';
-  const { status, data } = await fetchClientData();
+  const { status, data, deactivated } = await fetchClientData();
   document.getElementById('loading-wrap').style.display = 'none';
   const contact = '<a href="mailto:info@wiseagent.cz" style="color:var(--accent-text)">info@wiseagent.cz</a>';
+  if (status === 403 && deactivated) {
+    showAccountMessage('Přístup deaktivován', `Váš přístup byl deaktivován. Napište nám prosím na ${contact}.`);
+    return;
+  }
   if (status === 403) {
     const email = clerk.user?.primaryEmailAddress?.emailAddress || '';
     showAccountMessage('Účet zatím není aktivní',
-      `Email <strong>${esc(email)}</strong> nemáme mezi klienty Wise Agenta. Pokud jste službu objednali, přihlaste se emailem, který jste nám uvedli, nebo nám napište na ${contact}.`);
+      `Účet <strong>${esc(email)}</strong> zatím není propojený s klientem Wise Agenta. Pokud jste službu objednali, napište nám na ${contact} a účet vám propojíme.`);
     return;
   }
   if (!data) {

@@ -439,6 +439,7 @@ async function loadClients(){
           <span class="badge ${c.active?'active':'inactive'}">${c.active?'aktivní':'neaktivní'}</span>
         </div>
         <div class="field"><label style="font-size:11px">Odkaz pro klienta</label><div class="client-link-box">${base}/klient</div></div>
+        <div class="field"><label style="font-size:11px">ID klienta (do Clerku jako publicMetadata clientId)</label><div class="client-link-box">${esc(c.id)}</div></div>
         <div class="client-footer">
           <div class="client-actions">
             <button class="btn btn-secondary btn-sm" onclick="editClient('${c.id}')">Upravit</button>

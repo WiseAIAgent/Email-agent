@@ -12,6 +12,9 @@ const clerkClient = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY 
 // Valid Clerk token, but the user is not registered as a client
 const FORBIDDEN = { type: 'forbidden' };
 const LOCKED = { type: 'locked' };
+// Assigned to a client that the admin has deactivated: no data at all
+const DEACTIVATED = { type: 'deactivated' };
+const CLIENT_ID_RE = /^client_[\w-]+$/;
 
 const ADMIN_MAX_FAILS = 10;
 const ADMIN_LOCK_SECONDS = 15 * 60;
@@ -77,21 +80,25 @@ async function getAuthContext(req) {
 
   const authHeader = req.headers['authorization'];
   if (authHeader?.startsWith('Bearer ')) {
+    let payload;
     try {
-      const payload = await verifyToken(authHeader.slice(7), { secretKey: process.env.CLERK_SECRET_KEY });
-      const user = await clerkClient.users.getUser(payload.sub);
-      const email = user.emailAddresses.find(e => e.id === user.primaryEmailAddressId)?.emailAddress;
-      if (!email) return null;
-      const ids = (await redis.get('client_index')) || [];
-      for (const id of ids) {
-        const client = await redis.get(`client:${id}`);
-        if (client?.email === email) return { type: 'client', clientId: client.id, email };
-      }
-      await logSecurityEvent('client_not_registered', req, { userId: payload.sub });
-      return FORBIDDEN;
+      payload = await verifyToken(authHeader.slice(7), { secretKey: process.env.CLERK_SECRET_KEY });
     } catch {
       return null;
     }
+    // The client is assigned by hand in the Clerk dashboard (public metadata clientId), never by email:
+    // anyone can sign up with any address, verified or not. Users cannot change their own public metadata.
+    const user = await clerkClient.users.getUser(payload.sub);
+    const clientId = user.publicMetadata?.clientId;
+    const client = typeof clientId === 'string' && CLIENT_ID_RE.test(clientId)
+      ? await redis.get(`client:${clientId}`)
+      : null;
+    if (!client || client.id !== clientId) {
+      await logSecurityEvent('client_not_registered', req, { userId: payload.sub });
+      return FORBIDDEN;
+    }
+    if (client.active === false) return DEACTIVATED;
+    return { type: 'client', clientId, userId: payload.sub };
   }
 
   return null;
@@ -99,6 +106,9 @@ async function getAuthContext(req) {
 
 function sendAuthError(res, auth) {
   if (auth === LOCKED) return res.status(429).json({ error: 'Příliš mnoho neúspěšných pokusů. Zkuste to znovu za 15 minut.' });
+  if (auth === DEACTIVATED) {
+    return res.status(403).json({ error: 'Váš přístup byl deaktivován. Kontaktujte info@wiseagent.cz', deactivated: true });
+  }
   if (auth === FORBIDDEN) return res.status(403).json({ error: 'Forbidden' });
   return res.status(401).json({ error: 'Unauthorized' });
 }
