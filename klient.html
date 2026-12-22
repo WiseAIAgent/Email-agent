@@ -180,10 +180,6 @@ textarea:focus{border-color:var(--accent);background:var(--surface)}
     Zpět na hlavní stránku
   </a>
   <div style="display:flex;flex-direction:column;align-items:center;width:100%">
-    <div style="display:flex;background:var(--surface);border-radius:10px;padding:4px;gap:2px;margin-bottom:16px;border:1px solid var(--border)">
-      <button id="tab-signin" onclick="showSignIn()" style="padding:7px 20px;border-radius:7px;border:none;cursor:pointer;font-size:13px;font-weight:500;background:var(--accent);color:#fff;transition:.15s">Přihlásit se</button>
-      <button id="tab-signup" onclick="showSignUp()" style="padding:7px 20px;border-radius:7px;border:none;cursor:pointer;font-size:13px;font-weight:500;background:none;color:var(--text2);transition:.15s">Registrovat se</button>
-    </div>
     <div id="clerk-signin-mount"></div>
     <div id="clerk-signup-mount" style="display:none"></div>
     <label id="remember-wrap" style="display:none;align-items:center;gap:8px;margin-top:12px;cursor:pointer;font-size:13px;color:var(--text2);user-select:none">
@@ -638,7 +634,9 @@ async function initClerk() {
       sessionStorage.setItem('ea_tab', '1');
       document.getElementById('clerk-signin').style.display = 'flex';
       const clerkAppearance = { elements: { footerAction: { display: 'none' } } };
-      mountSignInWithObserver(clerkAppearance);
+      // Sign-up is invite-only: the form shows only for an invitation link, which carries __clerk_ticket
+      if (new URLSearchParams(location.search).has('__clerk_ticket')) showInvitationSignUp(clerkAppearance);
+      else mountSignInWithObserver(clerkAppearance);
     }
   } catch (e) {
     console.error('Clerk init failed:', e);
@@ -1024,27 +1022,12 @@ function mountSignInWithObserver(appearance) {
   }).observe(siMount, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
 }
 
-function showSignIn() {
+function showInvitationSignUp(appearance) {
   const siMount = document.getElementById('clerk-signin-mount');
   const suMount = document.getElementById('clerk-signup-mount');
-  clerk.unmountSignUp(suMount);
-  suMount.style.display = 'none';
-  siMount.style.display = 'block';
-  const clerkAppearance = { elements: { footerAction: { display: 'none' } } };
-  mountSignInWithObserver(clerkAppearance);
-  document.getElementById('tab-signin').style.cssText += ';background:var(--accent);color:#fff';
-  document.getElementById('tab-signup').style.cssText += ';background:none;color:var(--text2)';
-}
-function showSignUp() {
-  const siMount = document.getElementById('clerk-signin-mount');
-  const suMount = document.getElementById('clerk-signup-mount');
-  clerk.unmountSignIn(siMount);
   siMount.style.display = 'none';
   suMount.style.display = 'block';
-  const clerkAppearance = { elements: { footerAction: { display: 'none' } } };
-  clerk.mountSignUp(suMount, { appearance: clerkAppearance, routing: 'virtual' });
-  document.getElementById('tab-signup').style.cssText += ';background:var(--accent);color:#fff';
-  document.getElementById('tab-signin').style.cssText += ';background:none;color:var(--text2)';
+  clerk.mountSignUp(suMount, { appearance, routing: 'virtual' });
 }
 
 function toggleSettingsPanel() {
