@@ -341,8 +341,8 @@ textarea:focus{border-color:var(--accent);background:var(--surface)}
   </div>
 </div>
 
-<!-- Feedback button -->
-<button class="fb-btn" onclick="openFeedback()">
+<!-- Feedback button: shown only inside the portal, once the client is signed in -->
+<button class="fb-btn" id="fb-btn" onclick="openFeedback()" style="display:none">
   <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M14 1H2a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h4l2 3 2-3h4a1 1 0 0 0 1-1V2a1 1 0 0 0-1-1Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
   Zpětná vazba
 </button>
@@ -649,6 +649,7 @@ function showApp() {
   document.getElementById('loading-wrap').style.display = 'none';
   document.getElementById('onboarding').style.display = 'none';
   document.getElementById('app').style.display = 'block';
+  document.getElementById('fb-btn').style.display = 'flex';
   renderSettings();
   loadEmails();
   loadKnowledgeBase();
