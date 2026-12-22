@@ -195,9 +195,10 @@ async function handleAdminInvite(req, res) {
     }
 
     // The metadata moves to the new account when the invitation is accepted
-    await clerkClient.invitations.createInvitation({ emailAddress: email, publicMetadata, ignoreExisting: true });
+    const invitation = await clerkClient.invitations.createInvitation({ emailAddress: email, publicMetadata, ignoreExisting: true });
     await logSecurityEvent('client_invited', req, { clientId: id });
-    return res.status(200).json({ success: true, invited: true });
+    // The link lets the admin pass the invitation on by hand when the email lands in spam
+    return res.status(200).json({ success: true, invited: true, url: invitation.url || null });
   } catch (e) {
     const detail = e?.errors?.[0]?.longMessage || e?.errors?.[0]?.message || e.message;
     console.error('invite error:', detail);

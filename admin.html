@@ -579,9 +579,14 @@ async function inviteClient(id) {
     const res = await fetch('/api/clients?action=invite', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-admin-secret': adminSecret }, body: JSON.stringify({ id, email: email.trim() }) });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) { alert(data.error || `Pozvánku se nepodařilo odeslat (chyba ${res.status}).`); return; }
-    alert(data.linked
-      ? `Účet ${email.trim()} už existoval a je teď propojený s klientem. Klient se může rovnou přihlásit.`
-      : `Pozvánka odeslána na ${email.trim()}. Po registraci bude účet rovnou propojený s klientem.`);
+    if (data.linked) {
+      alert(`Účet ${email.trim()} už existoval a je teď propojený s klientem. Klient se může rovnou přihlásit.`);
+    } else if (data.url) {
+      // prompt() shows the link in a field that can be selected and copied
+      prompt(`Pozvánka odeslána na ${email.trim()}. Po registraci bude účet rovnou propojený s klientem.\n\nKdyby email nedorazil, pošli klientovi tento odkaz (platí jen pro tuto pozvánku):`, data.url);
+    } else {
+      alert(`Pozvánka odeslána na ${email.trim()}. Po registraci bude účet rovnou propojený s klientem.`);
+    }
   } catch (e) { alert('Chyba: ' + e.message); }
 }
 
